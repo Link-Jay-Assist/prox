@@ -60,7 +60,9 @@ app.use(
   })
 );
 
-app.use(morgan("tiny"));
+// Do not record query strings or identifiers from search requests.
+morgan.token("route-only", (req) => req.route?.path || "-");
+app.use(morgan(":method :route-only :status :res[content-length] - :response-time ms"));
 
 const limiter = new RateLimiterMemory({ points: 120, duration: 60 });
 app.use(async (req, res, next) => {
@@ -139,6 +141,14 @@ function okAuth(req) {
   const b = (req.header("Authorization") || "").trim();
   const bearer = b.startsWith("Bearer ") ? b.slice(7).trim() : "";
   return safeEq(s, API_SECRET) || safeEq(bearer, API_SECRET);
+}
+
+function requireSearchAccess(req, res, next) {
+  res.set("Cache-Control", "no-store");
+  if (!okAuth(req)) {
+    return res.status(401).json({ error: "unauthorized" });
+  }
+  return next();
 }
 
 // ---------- FILEMAKER CALL HELPER MET 401 RETRY ----------
@@ -285,7 +295,7 @@ app.get("/whois-ip", async (req, res) => {
 });
 
 /* 🔍 Debiteur zoeken */
-app.get("/debiteur/search", async (req, res) => {
+app.get("/debiteur/search", requireSearchAccess, async (req, res) => {
   const qRaw = (req.query.q || "").toString();
   const q = qRaw.trim();
 
@@ -329,7 +339,7 @@ app.get("/debiteur/search", async (req, res) => {
     }
 
     if (!(status === 200 && fmCode === "401")) {
-      console.error("FileMaker error in baseQuery:", status, JSON.stringify(json));
+      console.error("FileMaker error in baseQuery:", status);
       return res.status(502).json({ error: "no matches" });
     }
 
@@ -359,16 +369,16 @@ app.get("/debiteur/search", async (req, res) => {
       return res.json({ error: "no matches" });
     }
 
-    console.error("FileMaker error in addressQuery:", status, JSON.stringify(json));
+    console.error("FileMaker error in addressQuery:", status);
     return res.json({ error: "no matches" });
-  } catch (err) {
-    console.error("Error in /debiteur/search:", err);
-    return res.status(500).json({ error: String(err.message || err) });
+  } catch {
+    console.error("Error in /debiteur/search:");
+    return res.status(500).json({ error: "FileMaker request failed" });
   }
 });
 
 /* 🏠 Debiteur adres ophalen */
-app.get("/debiteur/address", async (req, res) => {
+app.get("/debiteur/address", requireSearchAccess, async (req, res) => {
   const debiteurNummer = (req.query.debiteurNummer || "").toString().trim();
 
   if (!debiteurNummer) {
@@ -430,14 +440,14 @@ app.get("/debiteur/address", async (req, res) => {
         land: chosen["debiteur_ADRESSEN::land"] ?? null,
       },
     });
-  } catch (err) {
-    console.error("Error in /debiteur/address:", err);
-    return res.status(500).json({ error: String(err.message || err) });
+  } catch {
+    console.error("Error in /debiteur/address:");
+    return res.status(500).json({ error: "FileMaker request failed" });
   }
 });
 
 /* 🔍 Servicebon zoeken */
-app.get("/servicebon/search", async (req, res) => {
+app.get("/servicebon/search", requireSearchAccess, async (req, res) => {
   const qRaw = (req.query.q || "").toString();
   const q = qRaw.trim();
 
@@ -514,20 +524,19 @@ app.get("/servicebon/search", async (req, res) => {
       return res.json({ error: "no matches" });
     }
 
-    console.error("FileMaker find error in /servicebon/search:", status, JSON.stringify(json));
+    console.error("FileMaker find error in /servicebon/search:", status);
     return res.status(502).json({
       error: "FileMaker response error",
       fmStatus: status,
-      fmMessages: json?.messages,
     });
-  } catch (err) {
-    console.error("Error in /servicebon/search:", err);
-    return res.status(500).json({ error: String(err.message || err) });
+  } catch {
+    console.error("Error in /servicebon/search:");
+    return res.status(500).json({ error: "FileMaker request failed" });
   }
 });
 
 /* 🔍 Product zoeken */
-app.get("/product/search", async (req, res) => {
+app.get("/product/search", requireSearchAccess, async (req, res) => {
   const qRaw = (req.query.q || "").toString();
   const q = qRaw.trim();
 
@@ -612,15 +621,14 @@ app.get("/product/search", async (req, res) => {
       return res.json({ error: "no matches" });
     }
 
-    console.error("FileMaker find error in /product/search:", status, JSON.stringify(json));
+    console.error("FileMaker find error in /product/search:", status);
     return res.status(502).json({
       error: "FileMaker response error",
       fmStatus: status,
-      fmMessages: json?.messages,
     });
-  } catch (err) {
-    console.error("Error in /product/search:", err);
-    return res.status(500).json({ error: String(err.message || err) });
+  } catch {
+    console.error("Error in /product/search:");
+    return res.status(500).json({ error: "FileMaker request failed" });
   }
 });
 
